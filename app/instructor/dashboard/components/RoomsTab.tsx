@@ -1,8 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useState } from 'react';
-import { Eye, Flag, Loader2, MessageSquare, Mic, MicOff, UserMinus } from 'lucide-react';
-import type { InstructorPodMember, InstructorPodView, InstructorReportView } from '@/app/lib/deep-work/rooms';
+import { Eye, Flag, Loader2, MessageSquare, Mic, MicOff, UserMinus, Video } from 'lucide-react';
+import type {
+  InstructorPodMember,
+  InstructorPodView,
+  InstructorReportView,
+  InstructorTestRoomOccupancy,
+} from '@/app/lib/deep-work/rooms';
+import InstructorTestRoom from './InstructorTestRoom';
 import ObserverRoom from './ObserverRoom';
 import PodChatLog, { formatPacific } from './PodChatLog';
 
@@ -57,14 +63,28 @@ export default function RoomsTab() {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [watching, setWatching] = useState<string | null>(null);
   const [logPod, setLogPod] = useState<string | null>(null);
+  const [inTestRoom, setInTestRoom] = useState(false);
+  const [testRoom, setTestRoom] = useState<InstructorTestRoomOccupancy | null>(null);
 
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/instructor/deep-work/rooms');
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error || 'Failed to load rooms');
-      setData(body as RoomsResponse);
+      const rooms = body as RoomsResponse;
+      setData(rooms);
       setError(null);
+      if (!rooms.livekit) {
+        setTestRoom(null);
+        return;
+      }
+      const testRes = await fetch('/api/instructor/deep-work/test-room');
+      const testBody = await testRes.json().catch(() => null);
+      if (testRes.ok && testBody) {
+        setTestRoom({ reachable: Boolean(testBody.reachable), participants: testBody.participants ?? null });
+      } else {
+        setTestRoom({ reachable: false, participants: null });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load rooms');
     }
@@ -104,6 +124,47 @@ export default function RoomsTab() {
 
   return (
     <div className="flex flex-col gap-8">
+      <section>
+        <div className="flex items-baseline justify-between gap-3 mb-3">
+          <h2 className="text-xl font-semibold">Instructor test room</h2>
+          <span className="text-xs text-gray-400">Refreshes every 15 seconds</span>
+        </div>
+        <div className="border border-gray-200 rounded-lg p-4 bg-white">
+          <p className="text-sm text-gray-600 mb-3">
+            Check video sharing on this server&apos;s LiveKit setup without starting a student session. Share a screen in
+            one tab, then open this page in a second tab and join again to confirm the video arrives.
+          </p>
+          {testRoom?.reachable && testRoom.participants && testRoom.participants.length > 0 && (
+            <ul className="mb-3 divide-y divide-gray-100">
+              {testRoom.participants.map((p) => (
+                <li key={p.identity} className="py-1.5 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-medium text-gray-900">{p.name}</span>
+                  {p.sharing ? <Badge tone="green">Sharing</Badge> : <Badge tone="amber">Not sharing</Badge>}
+                  {p.micOn && (
+                    <Badge tone="blue">
+                      <Mic className="w-3 h-3" /> Mic on
+                    </Badge>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {testRoom?.reachable && testRoom.participants && testRoom.participants.length === 0 && (
+            <p className="mb-3 text-sm text-gray-500">Nobody is in the test room right now.</p>
+          )}
+          {data.livekit && testRoom && !testRoom.reachable && (
+            <p className="mb-3 text-sm text-gray-500">Live state for the test room is unavailable right now.</p>
+          )}
+          {data.livekit ? (
+            <button type="button" onClick={() => setInTestRoom(true)} className={button}>
+              <Video className="w-4 h-4" /> Join test room
+            </button>
+          ) : (
+            <p className="text-sm text-gray-500">LiveKit isn&apos;t set up, so the test room can&apos;t be joined.</p>
+          )}
+        </div>
+      </section>
+
       <section>
         <div className="flex items-baseline justify-between gap-3 mb-3">
           <h2 className="text-xl font-semibold">Live pods</h2>
@@ -245,6 +306,14 @@ export default function RoomsTab() {
         )}
       </section>
 
+      {inTestRoom && (
+        <InstructorTestRoom
+          onClose={() => {
+            setInTestRoom(false);
+            void load();
+          }}
+        />
+      )}
       {watching && (
         <ObserverRoom
           podId={watching}

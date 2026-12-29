@@ -1,5 +1,9 @@
+import { randomUUID } from 'crypto';
 import { AccessToken, TrackSource } from 'livekit-server-sdk';
+import { INSTRUCTOR_TEST_ROOM, instructorTestIdentity } from '@/app/lib/deep-work/instructor-test';
 import { OBSERVER_IDENTITY_PREFIX } from '@/app/lib/deep-work/pod-chat-shared';
+
+export { INSTRUCTOR_TEST_ROOM };
 
 export type LivekitConfig = { url: string; apiKey: string; apiSecret: string };
 
@@ -60,6 +64,32 @@ export async function createObserverToken(
     canSubscribe: true,
     canPublishData: false,
     canPublishSources: [TrackSource.MICROPHONE],
+  });
+  return token.toJwt();
+}
+
+/**
+ * A token for the instructor test room: same publish grants as a student (screen share
+ * and mic). Each join gets a unique identity so one instructor can open two tabs.
+ * Valid for 3 hours.
+ */
+export async function createInstructorTestToken(
+  config: LivekitConfig,
+  params: { instructorId: string; name: string; nonce?: string }
+): Promise<string> {
+  const identity = instructorTestIdentity(params.instructorId, params.nonce ?? randomUUID());
+  const token = new AccessToken(config.apiKey, config.apiSecret, {
+    identity,
+    name: params.name,
+    ttl: 3 * 60 * 60,
+  });
+  token.addGrant({
+    roomJoin: true,
+    room: INSTRUCTOR_TEST_ROOM,
+    canPublish: true,
+    canSubscribe: true,
+    canPublishData: false,
+    canPublishSources: [TrackSource.SCREEN_SHARE, TrackSource.MICROPHONE],
   });
   return token.toJwt();
 }
