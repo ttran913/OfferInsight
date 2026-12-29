@@ -17,12 +17,14 @@ jest.mock('@/db', () => ({
 
 import { TrackSource } from 'livekit-server-sdk';
 import {
+  listInstructorTestRoom,
   listLivePods,
   listRecentReports,
   liveStateFromParticipants,
   muteMember,
   podLog,
   removeMember,
+  testRoomOccupancyFromParticipants,
 } from '@/app/lib/deep-work/rooms';
 import { prisma } from '@/db';
 
@@ -81,6 +83,55 @@ describe('liveStateFromParticipants', () => {
     expect(byIdentity.get('u1')).toEqual({ connected: true, sharing: true, micOn: true, micTrackSid: 'TR_m' });
     expect(byIdentity.get('u2')).toEqual({ connected: true, sharing: false, micOn: false, micTrackSid: null });
     expect(byIdentity.has('instructor-i1')).toBe(false);
+  });
+});
+
+describe('testRoomOccupancyFromParticipants', () => {
+  it('reads every instructor in the test room, including sharing and mics', () => {
+    expect(
+      testRoomOccupancyFromParticipants([
+        {
+          identity: 'itest-i1-a',
+          name: 'Instructor (Utsab)',
+          tracks: [
+            { sid: 'TR_s', source: TrackSource.SCREEN_SHARE, muted: false },
+            { sid: 'TR_m', source: TrackSource.MICROPHONE, muted: false },
+          ],
+        },
+        { identity: 'itest-i1-b', name: '', tracks: [{ sid: 'TR_m2', source: TrackSource.MICROPHONE, muted: true }] },
+      ] as never)
+    ).toEqual([
+      { identity: 'itest-i1-a', name: 'Instructor (Utsab)', sharing: true, micOn: true },
+      { identity: 'itest-i1-b', name: 'Instructor', sharing: false, micOn: false },
+    ]);
+  });
+});
+
+describe('listInstructorTestRoom', () => {
+  it('lists who is in dwi-test', async () => {
+    listParticipants.mockResolvedValue([
+      {
+        identity: 'itest-i1-a',
+        name: 'Instructor (Utsab)',
+        tracks: [{ sid: 'TR_s', source: TrackSource.SCREEN_SHARE, muted: false }],
+      },
+    ]);
+    expect(await listInstructorTestRoom()).toEqual({
+      reachable: true,
+      participants: [{ identity: 'itest-i1-a', name: 'Instructor (Utsab)', sharing: true, micOn: false }],
+    });
+    expect(listParticipants).toHaveBeenCalledWith('dwi-test');
+  });
+
+  it('treats a room nobody has joined as empty', async () => {
+    listParticipants.mockRejectedValue(new Error('room not found'));
+    expect(await listInstructorTestRoom()).toEqual({ reachable: true, participants: [] });
+  });
+
+  it("shows unreachable when LiveKit can't be reached", async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    listParticipants.mockRejectedValue(new Error('timeout'));
+    expect(await listInstructorTestRoom()).toEqual({ reachable: false, participants: null });
   });
 });
 

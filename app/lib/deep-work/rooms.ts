@@ -4,6 +4,7 @@
  * Live state comes from LiveKit's server API; everything else from the database.
  */
 import { RoomServiceClient, TrackSource, type ParticipantInfo } from 'livekit-server-sdk';
+import { INSTRUCTOR_TEST_ROOM } from '@/app/lib/deep-work/instructor-test';
 import { DEEP_WORK_LATE_GRACE_MINUTES } from '@/app/lib/deep-work/instructor-view';
 import { livekitConfig } from '@/app/lib/deep-work/livekit';
 import { livekitApiHost } from '@/app/lib/deep-work/pod-chat';
@@ -37,6 +38,19 @@ export type InstructorPodView = {
   /** Instructors connected to the pod right now */
   observers: number;
   messageCount: number;
+};
+
+export type InstructorTestRoomParticipant = {
+  identity: string;
+  name: string;
+  sharing: boolean;
+  micOn: boolean;
+};
+
+export type InstructorTestRoomOccupancy = {
+  /** False when LiveKit couldn't be reached; participants is then null */
+  reachable: boolean;
+  participants: InstructorTestRoomParticipant[] | null;
 };
 
 export type InstructorReportView = {
@@ -102,6 +116,20 @@ export function liveStateFromParticipants(participants: ParticipantInfo[]): {
   return { byIdentity, observers };
 }
 
+/** Who is in the instructor test room right now. Every identity in that room is an instructor. */
+export function testRoomOccupancyFromParticipants(participants: ParticipantInfo[]): InstructorTestRoomParticipant[] {
+  return participants.map((p) => {
+    const screen = p.tracks.find((t) => t.source === TrackSource.SCREEN_SHARE);
+    const mic = p.tracks.find((t) => t.source === TrackSource.MICROPHONE && !t.muted);
+    return {
+      identity: p.identity,
+      name: p.name || 'Instructor',
+      sharing: Boolean(screen && !screen.muted),
+      micOn: Boolean(mic),
+    };
+  });
+}
+
 async function roomParticipants(client: RoomServiceClient | null, room: string): Promise<ParticipantInfo[] | null> {
   if (!client) return null;
   try {
@@ -118,6 +146,13 @@ function lateMinutes(startedAt: Date, scheduledStart: Date, practice: boolean): 
   if (practice) return null;
   const minutes = Math.floor((startedAt.getTime() - scheduledStart.getTime()) / 60_000);
   return minutes > DEEP_WORK_LATE_GRACE_MINUTES ? minutes : null;
+}
+
+/** Who is connected in the instructor test room. Null participants when LiveKit can't be reached. */
+export async function listInstructorTestRoom(): Promise<InstructorTestRoomOccupancy> {
+  const live = await roomParticipants(roomClient(), INSTRUCTOR_TEST_ROOM);
+  if (!live) return { reachable: false, participants: null };
+  return { reachable: true, participants: testRoomOccupancyFromParticipants(live) };
 }
 
 /** Pods with at least one student still in the session. */
